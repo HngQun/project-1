@@ -645,20 +645,34 @@ function chooseSpread(text) {
 
 function shuffle(a) { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
 
-/* ---------- Gọi AI (ShopAIKey, định dạng OpenAI) ---------- */
+/* ---------- Gọi AI (OmniRoute, định dạng OpenAI) ---------- */
 async function ai(messages, max = 2000) {
-  if (!CONFIG.API_KEY || CONFIG.API_KEY.startsWith('DAN_')) throw new Error('Chưa điền API key. Mở file index.html và điền vào CONFIG.API_KEY.');
+  if (!CONFIG.API_KEY || CONFIG.API_KEY.startsWith('DAN_')) throw new Error('Chưa điền API key. Mở file config.js và điền vào CONFIG.API_KEY.');
+  const body = JSON.stringify({model: CONFIG.MODEL, messages, max_tokens: max});
   let r;
-  try {
-    r = await fetch(CONFIG.BASE_URL, {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json', 'Authorization': 'Bearer ' + CONFIG.API_KEY},
-      body: JSON.stringify({model: CONFIG.MODEL, messages, max_tokens: max})
-    });
-  } catch (e) { throw new Error('Không kết nối được tới API (mạng hoặc CORS). Mở F12 > Console để xem chi tiết.'); }
-  if (!r.ok) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 60000);
+    try {
+      r = await fetch(CONFIG.BASE_URL, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json', 'Authorization': 'Bearer ' + CONFIG.API_KEY},
+        body,
+        signal: controller.signal
+      });
+    } catch (e) {
+      throw new Error(controller.signal.aborted
+        ? 'API phản hồi quá lâu. Vui lòng bấm Thử lại sau ít phút.'
+        : 'Không kết nối được tới API (mạng hoặc CORS). Mở F12 > Console để xem chi tiết.');
+    } finally { clearTimeout(timeout); }
+    if (r.ok) break;
     let t = ''; try { t = (await r.json()).error?.message || ''; } catch (e) {}
-    throw new Error('API trả lỗi ' + r.status + (t ? ': ' + t : ''));
+    if ([500, 502, 503, 504].includes(r.status) && attempt < 2) {
+      await sleep(1000 * 2 ** attempt);
+      continue;
+    }
+    throw new Error('API trả lỗi ' + r.status + (t ? ': ' + t : '')
+      + ([500, 502, 503, 504].includes(r.status) ? ' Nhà cung cấp AI đang gặp sự cố; vui lòng thử lại sau ít phút.' : ''));
   }
   const d = await r.json();
   return d.choices?.[0]?.message?.content || '';
