@@ -55,7 +55,8 @@ border:2px solid var(--gold);box-shadow:0 4px 12px rgba(0,0,0,.45)}
 .head h2{font-size:clamp(24px,4vw,34px)}
 .q-echo{color:var(--gold);font-family:"EB Garamond",Georgia,serif;font-style:italic;margin:6px 0 4px}
 .hint{color:var(--mut);font-size:15px}
-.fan{position:relative;height:calc(var(--cw)*1.7 + 80px);margin-top:26px}
+.fan{position:relative;height:calc(var(--cw)*1.7 + 80px);margin-top:26px;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.card-number{position:fixed;z-index:20;pointer-events:none;transform:translate(-50%,-100%);min-width:36px;padding:2px 10px;border:1px solid var(--gold);border-radius:18px;background:var(--panel);color:var(--gold);font-size:22px;font-weight:600;text-align:center;box-shadow:0 0 18px #d6b56a40}
 .fan .card{position:absolute;left:50%;top:50px;margin-left:calc(var(--cw)/-2);transition:transform .8s cubic-bezier(.2,.8,.2,1),opacity .5s,box-shadow .3s}
 .fan .card:hover{box-shadow:0 0 0 2px var(--gold),0 8px 18px rgba(0,0,0,.5)}
 .fan .card.sel{box-shadow:0 0 0 3px var(--acc),0 0 22px var(--acc)}
@@ -193,7 +194,7 @@ animation:nebula-drift 28s ease-in-out infinite alternate}
   <div class="head"><h2>Chọn ba lá bài thu hút bạn</h2></div>
   <div class="q-echo" id="echo"></div>
   <div class="hint" id="spreadContext"></div>
-  <div class="hint">Hít một hơi sâu, tập trung vào câu hỏi rồi chạm vào ba lá bài.</div>
+  <div class="hint">Hít một hơi sâu, tập trung vào câu hỏi rồi chọn ba lá bài. Nhấn giữ và kéo để xem số thứ tự từ 1–78; thả tay ở lá nào để chọn lá đó.</div>
   <div class="fan" id="fan"></div>
   <div class="count" id="count">Đã chọn 0 / 3</div>
 </section>
@@ -697,8 +698,68 @@ $('#askForm').onsubmit = e => {
 };
 
 /* ---------- Trải bài ---------- */
-const N = 21; let cards = [], pos = [], lock = false;
+const N = DECK.length; let cards = [], pos = [], lock = false;
+const cardNumber = document.createElement('span');
+cardNumber.className = 'card-number';
+cardNumber.hidden = true;
+cardNumber.setAttribute('aria-hidden', 'true');
+document.body.appendChild(cardNumber);
+let cardPointer = null, holdTimer = null, holdingCard = false, suppressCardClick = false;
+let pointerX = 0, pointerY = 0;
+function showCardNumber() {
+  const card = document.elementFromPoint(pointerX, pointerY)?.closest('#fan .card');
+  cardNumber.hidden = !card || lock;
+  if (cardNumber.hidden) return;
+  const rect = card.getBoundingClientRect();
+  cardNumber.textContent = String(Number(card.dataset.i) + 1);
+  cardNumber.style.left = (rect.left + rect.width / 2) + 'px';
+  cardNumber.style.top = Math.max(44, rect.top - 10) + 'px';
+}
+function endCardHold(event) {
+  if (event && event.pointerId !== cardPointer) return;
+  clearTimeout(holdTimer);
+  cardPointer = null;
+  holdingCard = false;
+  cardNumber.hidden = true;
+}
+$('#fan').addEventListener('pointerdown', event => {
+  const card = event.target.closest('.card');
+  if (!card || lock || cardPointer !== null || !event.isPrimary || event.button !== 0) return;
+  cardPointer = event.pointerId;
+  suppressCardClick = true;
+  pointerX = event.clientX;
+  pointerY = event.clientY;
+  card.setPointerCapture(event.pointerId);
+  holdTimer = setTimeout(() => {
+    holdingCard = true;
+    showCardNumber();
+  }, 300);
+});
+$('#fan').addEventListener('pointermove', event => {
+  if (event.pointerId !== cardPointer) return;
+  pointerX = event.clientX;
+  pointerY = event.clientY;
+  if (holdingCard) showCardNumber();
+});
+$('#fan').addEventListener('click', event => {
+  if (event.detail && suppressCardClick) {
+    event.preventDefault();
+    event.stopPropagation();
+  }
+}, true);
+$('#fan').addEventListener('contextmenu', event => event.preventDefault());
+addEventListener('pointerup', event => {
+  if (event.pointerId !== cardPointer) return;
+  const card = document.elementFromPoint(event.clientX, event.clientY)?.closest('#fan .card');
+  endCardHold(event);
+  if (card && !lock) toggle(Number(card.dataset.i));
+});
+addEventListener('pointercancel', endCardHold);
+$('#fan').addEventListener('lostpointercapture', endCardHold);
+addEventListener('blur', () => endCardHold());
+document.addEventListener('visibilitychange', () => { if (document.hidden) endCardHold(); });
 function startSpread() {
+  endCardHold();
   deck = shuffle(DECK).map(c => ({...c, rev: Math.random() < .3}));
   setTimeout(() => playSfx('shuffle'), 350);
   const fan = $('#fan'); fan.innerHTML = ''; cards = [];
@@ -716,8 +777,8 @@ function startSpread() {
 function place(stagger) {
   const fan = $('#fan'), w = fan.clientWidth, cw = cards[0].offsetWidth, gap = (w - cw) / (N - 1);
   cards.forEach((c, i) => {
-    const m = i - (N - 1) / 2, x = m * gap, y = Math.pow(m / (N / 2), 2) * 26 + (picks.includes(i) ? -30 : 0), r = m * 2.6;
-    c.style.transitionDelay = stagger ? i * 35 + 'ms' : '0ms';
+    const m = i - (N - 1) / 2, x = m * gap, y = Math.pow(m / (N / 2), 2) * 26 + (picks.includes(i) ? -30 : 0), r = m * 52 / (N - 1);
+    c.style.transitionDelay = stagger ? i * 700 / (N - 1) + 'ms' : '0ms';
     c.style.transform = `translate(${x}px,${y}px) rotate(${r}deg)`;
     c.style.zIndex = i;
   });
@@ -732,7 +793,7 @@ async function toggle(i) {
   cards.forEach((c, j) => c.classList.toggle('sel', picks.includes(j)));
   place(false); updateCount();
   if (picks.length === 3) {
-    lock = true; await sleep(700);
+    lock = true; endCardHold(); await sleep(700);
     $('#fan').classList.add('done'); await sleep(600);
     startReading();
   }
